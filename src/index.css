@@ -1,0 +1,99 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&family=Playfair+Display:wght@600&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-serif: "Playfair Display", ui-serif, Georgia, serif;
+}
+
+:root {
+  --color-brand-primary: #6C63FF;
+  --color-brand-secondary: #4ECDC4;
+  --color-brand-tertiary: #FF6B6B;
+
+  --color-bg-sidebar: #0F1117;
+  --color-bg-main: #F8F9FC;
+  --color-bg-card: #FFFFFF;
+  --color-bg-card-dark: #1A1D2E;
+  --color-bg-input: #F0F2F8;
+
+  --color-score-good: #10B981;
+  --color-score-warn: #F59E0B;
+  --color-score-danger: #EF4444;
+  --color-score-neutral: #6366F1;
+
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #64748B;
+  --color-text-muted: #94A3B8;
+  --color-text-on-dark: #E2E8F0;
+  --color-text-on-brand: #FFFFFF;
+
+  --color-border-light: #E2E8F0;
+  --color-border-medium: #CBD5E1;
+
+  --shadow-card: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-card-hover: 0 4px 12px rgba(0,0,0,0.1);
+  --shadow-brand: 0 4px 14px rgba(108,99,255,0.25);
+}
+
+.dark {
+  --color-bg-sidebar: #090A0F;
+  --color-bg-main: #0F1117;
+  --color-bg-card: #1A1D2E;
+  --color-bg-card-dark: #0F1117;
+  --color-bg-input: #24283B;
+
+  --color-text-primary: #F8FAFC;
+  --color-text-secondary: #94A3B8;
+  --color-text-muted: #64748B;
+  --color-text-on-dark: #E2E8F0;
+
+  --color-border-light: #2A2E45;
+  --color-border-medium: #334155;
+
+  --shadow-card: 0 1px 3px rgba(0,0,0,0.4), 0 1px 2px rgba(0,0,0,0.2);
+  --shadow-card-hover: 0 4px 12px rgba(0,0,0,0.5);
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-bg-main);
+  color: var(--color-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, .font-playfair {
+  font-family: var(--font-serif);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* Custom Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--color-border-medium);
+  border-radius: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted);
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
