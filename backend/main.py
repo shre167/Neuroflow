@@ -164,10 +164,10 @@ async def health():
     }
 
 def process_prediction(req: PredictRequest):
-    import numpy as np
-    import shap
-
     models_ready.wait(timeout=120)
+
+    import numpy as np
+    import xgboost as xgb
 
     # 1. Map fields & 2. Compute derived features
     water_liters = req.water_glasses * 0.25
@@ -253,15 +253,15 @@ def process_prediction(req: PredictRequest):
         model_used = "XGBoost"
 
         try:
-            explainer = shap.TreeExplainer(xgb_model)
-            shap_values = explainer.shap_values(scaled_array)
-            if isinstance(shap_values, list):
-                class_shap = shap_values[pred_class][0]
+            # Native XGBoost TreeSHAP avoids importing heavy shap/numba/llvmlite packages
+            contribs = xgb_model.get_booster().predict(
+                xgb.DMatrix(scaled_array),
+                pred_contribs=True,
+            )
+            if contribs.ndim == 3:
+                class_shap = contribs[0, pred_class, :-1]
             else:
-                if len(shap_values.shape) == 3:
-                    class_shap = shap_values[0, :, pred_class]
-                else:
-                    class_shap = shap_values[0]
+                class_shap = contribs[0, :-1]
 
             shap_objects = []
             READABLE = {

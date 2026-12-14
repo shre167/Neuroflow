@@ -162,11 +162,11 @@ export const computeBfiFromStroop = (rtMs: number, errors: number): number => {
 
 export const ML_API = (import.meta.env.VITE_ML_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
-// Check if backend is reachable — called once on module load
+// Pre-warm backend on module load (helps wake free-tier hosts like Render)
 export let API_AVAILABLE = false;
 (async () => {
   try {
-    const r = await fetch(`${ML_API}/health`, { signal: AbortSignal.timeout(5000) });
+    const r = await fetch(`${ML_API}/health`, { signal: AbortSignal.timeout(60000) });
     if (r.ok) { API_AVAILABLE = true; console.log('✅ NeuroFlow backend connected'); }
   } catch { console.log('ℹ️ Backend warming up or offline — will retry on requests'); }
 })();
@@ -208,7 +208,7 @@ export const predictScoresFromAPI = async (
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(60000),
     });
     if (!res.ok) throw new Error(`API ${res.status}`);
     const data = await res.json();
@@ -249,7 +249,7 @@ export const fetchRagContext = async (query: string, k = 3): Promise<string[]> =
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, k }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(45000),
     });
     if (!res.ok) return [];
     API_AVAILABLE = true;
@@ -278,7 +278,7 @@ export const fetchChatContext = async (
         today_log:     todayLog,
         chat_history:  chatHistory.slice(-6),
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(45000),
     });
     if (!res.ok) return { prompt: '', intent: 'general_query', ragChunks: [] };
     API_AVAILABLE = true;
