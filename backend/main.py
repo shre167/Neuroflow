@@ -13,8 +13,7 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
+import httpx
 
 try:
     import truststore
@@ -29,9 +28,10 @@ RAG_DIR = BASE_DIR / "neuroflow_rag"
 load_dotenv(BASE_DIR / ".env")
 
 GEMINI_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-flash-latest",
 ]
 
 models = {}
@@ -491,20 +491,29 @@ async def generate_llm(req: LLMRequest):
             detail="GEMINI_API_KEY is not configured on the backend server.",
         )
 
-    client = genai.Client(api_key=api_key)
+    payload = {
+        "contents": [{"parts": [{"text": req.prompt}]}],
+        "generationConfig": {"temperature": req.temperature},
+    }
     last_error = None
-    for model_name in GEMINI_MODELS:
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=req.prompt,
-                config=types.GenerateContentConfig(temperature=req.temperature),
-            )
-            if response.text:
-                return {"text": response.text, "model_used": model_name}
-        except Exception as e:
-            print(f"Gemini error ({model_name}): {e}")
-            last_error = str(e)
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for model_name in GEMINI_MODELS:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+                resp = await client.post(url, params={"key": api_key}, json=payload)
+                if resp.status_code != 200:
+                    last_error = f"{model_name} HTTP {resp.status_code}: {resp.text[:300]}"
+                    print(f"Gemini error ({model_name}): {last_error}", flush=True)
+                    continue
+                data = resp.json()
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts).strip()
+                if text:
+                    return {"text": text, "model_used": model_name}
+                last_error = f"{model_name} returned empty response"
+            except Exception as e:
+                print(f"Gemini error ({model_name}): {e}", flush=True)
+                last_error = str(e)
 
     raise HTTPException(
         status_code=502,
