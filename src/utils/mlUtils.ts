@@ -160,15 +160,15 @@ export const computeBfiFromStroop = (rtMs: number, errors: number): number => {
   return Math.max(0, Math.min(100, Math.round(bfi)));
 };
 
-const ML_API = import.meta.env.VITE_ML_API_URL || 'http://localhost:8000';
+export const ML_API = (import.meta.env.VITE_ML_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 // Check if backend is reachable — called once on module load
 export let API_AVAILABLE = false;
 (async () => {
   try {
-    const r = await fetch(`${ML_API}/health`, { signal: AbortSignal.timeout(2000) });
+    const r = await fetch(`${ML_API}/health`, { signal: AbortSignal.timeout(5000) });
     if (r.ok) { API_AVAILABLE = true; console.log('✅ NeuroFlow backend connected'); }
-  } catch { console.log('ℹ️ Backend offline — using formula fallback'); }
+  } catch { console.log('ℹ️ Backend warming up or offline — will retry on requests'); }
 })();
 
 export const predictScoresFromAPI = async (
@@ -182,53 +182,52 @@ export const predictScoresFromAPI = async (
   proba: Record<string, number>;
   modelUsed: string;
 }> => {
-  // Try real API first
-  if (API_AVAILABLE) {
-    try {
-      const body = {
-        sleep_hours:   log.sleep_hours,
-        water_glasses: log.water_glasses,
-        work_hours:    log.work_hours,
-        screen_time:   log.screen_time,
-        caffeine:      log.caffeine,
-        sugar_score:   log.sugar_score,
-        protein_score: log.protein_score,
-        activity:      log.activity,
-        exam_week:     log.exam_week,
-        breakfast:     log.breakfast,
-        lunch:         log.lunch,
-        snack:         log.snack,
-        dinner:        log.dinner,
-        age:           profile.age,
-        gender:        profile.gender,
-        occupation:    profile.occupation,
-        diet_type:     profile.diet_type,
-        city:          profile.city,
-      };
-      const res  = await fetch(`${ML_API}/predict`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) throw new Error(`API ${res.status}`);
-      const data = await res.json();
-      return {
-        scores: {
-          stress:    data.stress_est,
-          bfi:       data.bfi,
-          attention: data.attention,
-          mes:       data.mes,
-        },
-        shapData: data.shap_data,
-        stressClass: data.stress_class,
-        confidence:  data.confidence,
-        proba:       data.proba,
-        modelUsed:   data.model_used,
-      };
-    } catch (err) {
-      console.warn('API predict failed, using fallback:', err);
-    }
+  // Always attempt real API first (handles cold-starting cloud backends)
+  try {
+    const body = {
+      sleep_hours:   log.sleep_hours,
+      water_glasses: log.water_glasses,
+      work_hours:    log.work_hours,
+      screen_time:   log.screen_time,
+      caffeine:      log.caffeine,
+      sugar_score:   log.sugar_score,
+      protein_score: log.protein_score,
+      activity:      log.activity,
+      exam_week:     log.exam_week,
+      breakfast:     log.breakfast,
+      lunch:         log.lunch,
+      snack:         log.snack,
+      dinner:        log.dinner,
+      age:           profile.age,
+      gender:        profile.gender,
+      occupation:    profile.occupation,
+      diet_type:     profile.diet_type,
+      city:          profile.city,
+    };
+    const res = await fetch(`${ML_API}/predict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`API ${res.status}`);
+    const data = await res.json();
+    API_AVAILABLE = true;
+    return {
+      scores: {
+        stress:    data.stress_est,
+        bfi:       data.bfi,
+        attention: data.attention,
+        mes:       data.mes,
+      },
+      shapData: data.shap_data,
+      stressClass: data.stress_class,
+      confidence:  data.confidence,
+      proba:       data.proba,
+      modelUsed:   data.model_used,
+    };
+  } catch (err) {
+    console.warn('API predict failed, using fallback:', err);
   }
   // Fallback to formula
   const scores = predictScoresFallback(log);
@@ -245,15 +244,15 @@ export const predictScoresFromAPI = async (
 };
 
 export const fetchRagContext = async (query: string, k = 3): Promise<string[]> => {
-  if (!API_AVAILABLE) return [];
   try {
     const res = await fetch(`${ML_API}/rag`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, k }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) return [];
+    API_AVAILABLE = true;
     const data = await res.json();
     return data.chunks as string[];
   } catch { return []; }
@@ -267,7 +266,6 @@ export const fetchChatContext = async (
   todayLog: DailyLog,
   chatHistory: { role: string; content: string }[]
 ): Promise<{ prompt: string; intent: string; ragChunks: string[] }> => {
-  if (!API_AVAILABLE) return { prompt: '', intent: 'general_query', ragChunks: [] };
   try {
     const res = await fetch(`${ML_API}/chat-context`, {
       method: 'POST',
@@ -280,9 +278,10 @@ export const fetchChatContext = async (
         today_log:     todayLog,
         chat_history:  chatHistory.slice(-6),
       }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) return { prompt: '', intent: 'general_query', ragChunks: [] };
+    API_AVAILABLE = true;
     const data = await res.json();
     return {
       prompt:    data.prompt,

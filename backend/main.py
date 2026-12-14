@@ -4,7 +4,7 @@
 # ============================================================
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
@@ -16,7 +16,29 @@ import numpy as np
 import pandas as pd
 import shap
 import os
+from pathlib import Path
 from datetime import datetime
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+MODELS_DIR = BASE_DIR / "neuroflow_models"
+RAG_DIR = BASE_DIR / "neuroflow_rag"
+
+load_dotenv(BASE_DIR / ".env")
+
+GEMINI_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+]
 
 models = {}
 
@@ -28,25 +50,28 @@ async def lifespan(app: FastAPI):
     
     # Load ML Models
     try:
-        models["xgb_model"] = joblib.load("neuroflow_models/xgb_stress.pkl")
-        print(f"✅ Loaded xgb_stress.pkl ({os.path.getsize('neuroflow_models/xgb_stress.pkl')} bytes)")
-        models["scaler"] = joblib.load("neuroflow_models/scaler.pkl")
-        print(f"✅ Loaded scaler.pkl ({os.path.getsize('neuroflow_models/scaler.pkl')} bytes)")
-        models["label_encoders"] = joblib.load("neuroflow_models/label_encoders.pkl")
-        print(f"✅ Loaded label_encoders.pkl ({os.path.getsize('neuroflow_models/label_encoders.pkl')} bytes)")
-        models["feature_cols"] = joblib.load("neuroflow_models/feature_columns.pkl")
-        print(f"✅ Loaded feature_columns.pkl ({os.path.getsize('neuroflow_models/feature_columns.pkl')} bytes)")
+        models["xgb_model"] = joblib.load(MODELS_DIR / "xgb_stress.pkl")
+        print(f"✅ Loaded xgb_stress.pkl ({os.path.getsize(MODELS_DIR / 'xgb_stress.pkl')} bytes)")
+        models["scaler"] = joblib.load(MODELS_DIR / "scaler.pkl")
+        print(f"✅ Loaded scaler.pkl ({os.path.getsize(MODELS_DIR / 'scaler.pkl')} bytes)")
+        models["label_encoders"] = joblib.load(MODELS_DIR / "label_encoders.pkl")
+        print(f"✅ Loaded label_encoders.pkl ({os.path.getsize(MODELS_DIR / 'label_encoders.pkl')} bytes)")
+        models["feature_cols"] = joblib.load(MODELS_DIR / "feature_columns.pkl")
+        print(f"✅ Loaded feature_columns.pkl ({os.path.getsize(MODELS_DIR / 'feature_columns.pkl')} bytes)")
     except Exception as e:
         print(f"⚠️ Error loading ML models: {e}")
 
     # Load RAG Models
     try:
-        models["faiss_index"] = faiss.read_index("neuroflow_rag/faiss_index.bin")
-        print(f"✅ Loaded faiss_index.bin ({os.path.getsize('neuroflow_rag/faiss_index.bin')} bytes)")
-        with open("neuroflow_rag/knowledge_chunks.pkl", "rb") as f:
+        models["faiss_index"] = faiss.read_index(str(RAG_DIR / "faiss_index.bin"))
+        print(f"✅ Loaded faiss_index.bin ({os.path.getsize(RAG_DIR / 'faiss_index.bin')} bytes)")
+        with open(RAG_DIR / "knowledge_chunks.pkl", "rb") as f:
             models["knowledge_chunks"] = pickle.load(f)
-        print(f"✅ Loaded knowledge_chunks.pkl ({os.path.getsize('neuroflow_rag/knowledge_chunks.pkl')} bytes)")
-        models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+        print(f"✅ Loaded knowledge_chunks.pkl ({os.path.getsize(RAG_DIR / 'knowledge_chunks.pkl')} bytes)")
+        try:
+            models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2", local_files_only=True)
+        except Exception:
+            models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
         print("✅ Loaded SentenceTransformer (all-MiniLM-L6-v2)")
     except Exception as e:
         print(f"⚠️ Error loading RAG models: {e}")
@@ -56,10 +81,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
+cors_origins_env = os.environ.get("CORS_ORIGINS", "*").strip()
+allow_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()] if cors_origins_env != "*" else ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allow_origins,
+    allow_credentials=False if allow_origins == ["*"] else True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -96,6 +124,19 @@ class ChatContextRequest(BaseModel):
     user_profile: Dict[str, Any]
     today_log: Dict[str, Any]
     chat_history: List[Dict[str, str]]
+
+class LLMRequest(BaseModel):
+    prompt: str
+    temperature: float = 0.2
+
+@app.get("/")
+async def root():
+    return {
+        "service": "NeuroFlow v2.0 API",
+        "status": "ok",
+        "docs": "/docs",
+        "health": "/health",
+    }
 
 @app.get("/health")
 async def health():
@@ -413,3 +454,32 @@ async def test_pipeline():
     except Exception as e:
         print(f"Test pipeline error: {e}")
         return {"error": str(e)}
+
+@app.post("/llm")
+async def generate_llm(req: LLMRequest):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key == "your_gemini_api_key_here":
+        raise HTTPException(
+            status_code=503,
+            detail="GEMINI_API_KEY is not configured on the backend server.",
+        )
+
+    client = genai.Client(api_key=api_key)
+    last_error = None
+    for model_name in GEMINI_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=req.prompt,
+                config=types.GenerateContentConfig(temperature=req.temperature),
+            )
+            if response.text:
+                return {"text": response.text, "model_used": model_name}
+        except Exception as e:
+            print(f"Gemini error ({model_name}): {e}")
+            last_error = str(e)
+
+    raise HTTPException(
+        status_code=502,
+        detail=f"All Gemini models failed: {last_error or 'unknown error'}",
+    )

@@ -1,25 +1,23 @@
-import { GoogleGenAI } from '@google/genai';
 import { useStore } from '../store/useStore';
+import { ML_API } from './mlUtils';
 
 export const callLLM = async (prompt: string): Promise<string> => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return "API Key not configured. Please add GEMINI_API_KEY to your environment.";
-  }
-
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.1-pro-preview',
-      contents: prompt,
-      config: {
-        temperature: 0.2,
-      }
+    const res = await fetch(`${ML_API}/llm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, temperature: 0.2 }),
+      signal: AbortSignal.timeout(30000),
     });
-    return response.text || "No response generated.";
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.error('Backend LLM Error:', res.status, data);
+      return data?.detail || "I encountered an error analyzing your data. Please try again later.";
+    }
+    return data.text || "No response generated.";
   } catch (error) {
-    console.error("LLM Error:", error);
-    return "I encountered an error analyzing your data. Please try again later.";
+    console.error("LLM Proxy Error:", error);
+    return "Could not reach the NeuroFlow AI backend. Please verify the backend server is running.";
   }
 };
 

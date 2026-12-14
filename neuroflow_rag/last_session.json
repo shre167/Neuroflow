@@ -1,0 +1,13 @@
+{
+  "sleep_hours": 5.0,
+  "work_study_hours": 11.0,
+  "water_glasses": 3.0,
+  "water_liters": 0.75,
+  "sleep_debt_hrs": 2.0,
+  "work_overload_hrs": 3.0,
+  "sugar_score_0_10": 7,
+  "occupation": "Software Engineer",
+  "city": "Bengaluru",
+  "diet_type": "Vegetarian",
+  "exam_deadline_week": 1
+}
