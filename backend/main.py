@@ -8,14 +8,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
-import joblib
-import pickle
-import faiss
-from sentence_transformers import SentenceTransformer
-import numpy as np
-import pandas as pd
-import shap
 import os
+import threading
 from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
@@ -41,43 +35,62 @@ GEMINI_MODELS = [
 ]
 
 models = {}
+models_ready = threading.Event()
+
+def _load_models():
+    print("================================================", flush=True)
+    print(" NeuroFlow Backend — Loading Models", flush=True)
+    print("================================================", flush=True)
+    try:
+        import joblib
+        import pickle
+        import faiss
+
+        # Load ML Models
+        try:
+            models["xgb_model"] = joblib.load(MODELS_DIR / "xgb_stress.pkl")
+            print(f"✅ Loaded xgb_stress.pkl ({os.path.getsize(MODELS_DIR / 'xgb_stress.pkl')} bytes)", flush=True)
+            models["scaler"] = joblib.load(MODELS_DIR / "scaler.pkl")
+            print(f"✅ Loaded scaler.pkl ({os.path.getsize(MODELS_DIR / 'scaler.pkl')} bytes)", flush=True)
+            models["label_encoders"] = joblib.load(MODELS_DIR / "label_encoders.pkl")
+            print(f"✅ Loaded label_encoders.pkl ({os.path.getsize(MODELS_DIR / 'label_encoders.pkl')} bytes)", flush=True)
+            models["feature_cols"] = joblib.load(MODELS_DIR / "feature_columns.pkl")
+            print(f"✅ Loaded feature_columns.pkl ({os.path.getsize(MODELS_DIR / 'feature_columns.pkl')} bytes)", flush=True)
+        except Exception as e:
+            print(f"⚠️ Error loading ML models: {e}", flush=True)
+
+        # Load RAG Models
+        try:
+            models["faiss_index"] = faiss.read_index(str(RAG_DIR / "faiss_index.bin"))
+            print(f"✅ Loaded faiss_index.bin ({os.path.getsize(RAG_DIR / 'faiss_index.bin')} bytes)", flush=True)
+            with open(RAG_DIR / "knowledge_chunks.pkl", "rb") as f:
+                models["knowledge_chunks"] = pickle.load(f)
+            print(f"✅ Loaded knowledge_chunks.pkl ({os.path.getsize(RAG_DIR / 'knowledge_chunks.pkl')} bytes)", flush=True)
+            try:
+                from fastembed import TextEmbedding
+                models["embedder"] = TextEmbedding(model_name="sentence-transformers/all-MiniLM-L6-v2")
+                models["embedder_type"] = "fastembed"
+                print("✅ Loaded FastEmbed ONNX (all-MiniLM-L6-v2)", flush=True)
+            except ImportError:
+                from sentence_transformers import SentenceTransformer
+                try:
+                    models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2", local_files_only=True)
+                except Exception:
+                    models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+                models["embedder_type"] = "sentence_transformers"
+                print("✅ Loaded SentenceTransformer (all-MiniLM-L6-v2)", flush=True)
+        except Exception as e:
+            print(f"⚠️ Error loading RAG models: {e}", flush=True)
+    finally:
+        models_ready.set()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("================================================")
-    print(" NeuroFlow Backend — Loading Models")
-    print("================================================")
-    
-    # Load ML Models
-    try:
-        models["xgb_model"] = joblib.load(MODELS_DIR / "xgb_stress.pkl")
-        print(f"✅ Loaded xgb_stress.pkl ({os.path.getsize(MODELS_DIR / 'xgb_stress.pkl')} bytes)")
-        models["scaler"] = joblib.load(MODELS_DIR / "scaler.pkl")
-        print(f"✅ Loaded scaler.pkl ({os.path.getsize(MODELS_DIR / 'scaler.pkl')} bytes)")
-        models["label_encoders"] = joblib.load(MODELS_DIR / "label_encoders.pkl")
-        print(f"✅ Loaded label_encoders.pkl ({os.path.getsize(MODELS_DIR / 'label_encoders.pkl')} bytes)")
-        models["feature_cols"] = joblib.load(MODELS_DIR / "feature_columns.pkl")
-        print(f"✅ Loaded feature_columns.pkl ({os.path.getsize(MODELS_DIR / 'feature_columns.pkl')} bytes)")
-    except Exception as e:
-        print(f"⚠️ Error loading ML models: {e}")
-
-    # Load RAG Models
-    try:
-        models["faiss_index"] = faiss.read_index(str(RAG_DIR / "faiss_index.bin"))
-        print(f"✅ Loaded faiss_index.bin ({os.path.getsize(RAG_DIR / 'faiss_index.bin')} bytes)")
-        with open(RAG_DIR / "knowledge_chunks.pkl", "rb") as f:
-            models["knowledge_chunks"] = pickle.load(f)
-        print(f"✅ Loaded knowledge_chunks.pkl ({os.path.getsize(RAG_DIR / 'knowledge_chunks.pkl')} bytes)")
-        try:
-            models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2", local_files_only=True)
-        except Exception:
-            models["embedder"] = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
-        print("✅ Loaded SentenceTransformer (all-MiniLM-L6-v2)")
-    except Exception as e:
-        print(f"⚠️ Error loading RAG models: {e}")
-
+    models_ready.clear()
+    threading.Thread(target=_load_models, daemon=True).start()
     yield
     models.clear()
+    models_ready.clear()
 
 app = FastAPI(lifespan=lifespan)
 
@@ -142,14 +155,20 @@ async def root():
 async def health():
     return {
         "status": "ok",
-        "model": "XGBoost loaded" if "xgb_model" in models else "fallback mode",
-        "rag": f"FAISS loaded ({len(models.get('knowledge_chunks', []))} chunks)" if "faiss_index" in models else "unavailable",
-        "embedder": "all-MiniLM-L6-v2 loaded" if "embedder" in models else "unavailable",
+        "models_ready": models_ready.is_set(),
+        "model": "XGBoost loaded" if "xgb_model" in models else ("loading" if not models_ready.is_set() else "fallback mode"),
+        "rag": f"FAISS loaded ({len(models.get('knowledge_chunks', []))} chunks)" if "faiss_index" in models else ("loading" if not models_ready.is_set() else "unavailable"),
+        "embedder": "all-MiniLM-L6-v2 loaded" if "embedder" in models else ("loading" if not models_ready.is_set() else "unavailable"),
         "feature_count": len(models.get("feature_cols", [])),
         "timestamp": datetime.now().isoformat()
     }
 
 def process_prediction(req: PredictRequest):
+    import numpy as np
+    import shap
+
+    models_ready.wait(timeout=120)
+
     # 1. Map fields & 2. Compute derived features
     water_liters = req.water_glasses * 0.25
     sleep_debt_hrs = max(0.0, 7.0 - req.sleep_hours)
@@ -359,6 +378,9 @@ async def predict(req: PredictRequest):
 @app.post("/rag")
 async def rag(req: RagRequest):
     try:
+        import numpy as np
+
+        models_ready.wait(timeout=120)
         if "faiss_index" not in models or "embedder" not in models:
             return {"chunks": [], "scores": [], "indices": []}
 
@@ -366,7 +388,12 @@ async def rag(req: RagRequest):
         faiss_index = models["faiss_index"]
         knowledge_chunks = models["knowledge_chunks"]
 
-        query_embedding = embedder.encode([req.query], normalize_embeddings=True).astype('float32')
+        if models.get("embedder_type") == "fastembed":
+            vec = np.array(list(embedder.embed([req.query])), dtype="float32")
+            norm = np.linalg.norm(vec, axis=1, keepdims=True)
+            query_embedding = vec / np.maximum(norm, 1e-12)
+        else:
+            query_embedding = embedder.encode([req.query], normalize_embeddings=True).astype('float32')
         distances, indices = faiss_index.search(query_embedding, req.k)
 
         chunks = [knowledge_chunks[i] for i in indices[0] if i < len(knowledge_chunks)]
